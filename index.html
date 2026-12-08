@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Tablero</title>
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#1E7F5C">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<style>
+:root{--bg:#F2F5F3;--surface:#fff;--ink:#16262B;--muted:#5B6E69;--line:#D3DDD8;--accent:#1E7F5C;--on-accent:#fff;--err:#B3261E}
+@media (prefers-color-scheme:dark){:root{--bg:#101A1C;--surface:#17252A;--ink:#E6EEEB;--muted:#93A8A2;--line:#2B3D40;--accent:#4FC08D;--on-accent:#0B1A14;--err:#F2B8B5}}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--ink);display:flex;flex-direction:column;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+[hidden]{display:none!important}
+button,input{font:inherit;color:inherit}
+:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+#setup{margin:auto;width:min(100%,30rem);padding:1.5rem}
+h1{font-size:1.6rem;line-height:1.2;margin:0 0 .5rem}
+p{margin:0 0 1rem;color:var(--muted)}
+label{display:block;font-weight:600;margin:1rem 0 .35rem}
+input{width:100%;padding:.75rem .85rem;border:1.5px solid var(--line);border-radius:6px;background:var(--surface)}
+.btn{padding:.7rem 1.1rem;border:1.5px solid var(--line);border-radius:6px;background:var(--surface);cursor:pointer;text-decoration:none;display:inline-block}
+.btn.main{background:var(--accent);border-color:var(--accent);color:var(--on-accent);font-weight:600;margin-top:1.25rem}
+#err{color:var(--err);margin:.75rem 0 0;min-height:1.5em}
+ol{padding-left:1.2rem;color:var(--muted);margin:1.5rem 0 0}
+#bar{display:flex;align-items:center;gap:.5rem;padding:.5rem .75rem;background:var(--surface);border-bottom:1px solid var(--line)}
+#sel{flex:1;min-width:0;padding:.4rem .5rem;border:1.5px solid var(--line);border-radius:6px;background:var(--surface);font-weight:600}
+#cancel{margin:1.25rem 0 0 .5rem}
+#bar .btn{padding:.4rem .7rem;font-size:.9rem}
+#offline{padding:.5rem .75rem;background:var(--accent);color:var(--on-accent);font-size:.9rem}
+iframe{flex:1;width:100%;border:0;background:var(--surface)}
+#viewer{display:flex;flex-direction:column;flex:1;min-height:0}
+</style>
+</head>
+<body>
+<main id="setup" hidden>
+  <h1>Carga tu tablero de Google Sheets</h1>
+  <p>Pega el enlace de tu hoja. La app lo recordará y lo abrirá al instante cada vez.</p>
+  <label for="name">Nombre del tablero</label>
+  <input id="name" placeholder="Ventas de diciembre" autocomplete="off">
+  <label for="url">Enlace de la hoja</label>
+  <input id="url" type="url" inputmode="url" placeholder="https://docs.google.com/spreadsheets/d/…" autocomplete="off">
+  <div id="err" role="alert"></div>
+  <button class="btn main" id="save">Guardar tablero</button><button class="btn" id="cancel" hidden>Cancelar</button>
+  <ol>
+    <li>En Google Sheets elige Compartir y activa “Cualquier persona con el enlace”.</li>
+    <li>Para un tablero siempre visible, usa Archivo → Compartir → Publicar en la Web y pega ese enlace.</li>
+  </ol>
+</main>
+<section id="viewer" hidden>
+  <div id="bar">
+    <select id="sel" aria-label="Elegir tablero"></select>
+    <button class="btn" id="reload">Recargar</button>
+    <a class="btn" id="open" target="_blank" rel="noopener">Abrir en Sheets</a>
+    <button class="btn" id="add">Añadir</button>
+    <button class="btn" id="del">Quitar</button>
+  </div>
+  <div id="offline" hidden>Sin conexión: el tablero se cargará cuando vuelvas a conectarte.</div>
+  <iframe id="frame" title="Tablero de Google Sheets" allow="fullscreen"></iframe>
+</section>
+<script>
+const KEY='tablero:v2',OLD='tablero:v1';
+const $=id=>document.getElementById(id);
+function read(k){try{return JSON.parse(localStorage.getItem(k))}catch(e){return null}}
+function write(v){try{localStorage.setItem(KEY,JSON.stringify(v))}catch(e){}}
+function init(){
+  const d=read(KEY);if(d&&Array.isArray(d.boards))return d;
+  const o=read(OLD);
+  if(o&&o.embed){const b={id:String(Date.now()),name:o.name,url:o.url,embed:o.embed};return{boards:[b],active:b.id}}
+  return{boards:[],active:null};
+}
+let data=init();
+function toEmbed(raw){
+  let u;try{u=new URL(raw.trim())}catch(e){return null}
+  if(u.hostname!=='docs.google.com'||!u.pathname.startsWith('/spreadsheets/d/'))return null;
+  if(u.pathname.includes('/pub')){
+    u.pathname=u.pathname.replace(/\/pub[^/]*$/,'/pubhtml');
+    u.searchParams.set('widget','true');u.searchParams.set('headers','false');
+    return u.toString();
+  }
+  const m=u.pathname.match(/\/spreadsheets\/d\/([\w-]+)/);
+  return m?'https://docs.google.com/spreadsheets/d/'+m[1]+'/preview':null;
+}
+function showSetup(){
+  $('setup').hidden=false;$('viewer').hidden=true;
+  $('name').value='';$('url').value='';$('err').textContent='';
+  $('cancel').hidden=!data.boards.length;
+}
+function render(){
+  const b=data.boards.find(x=>x.id===data.active)||data.boards[0];
+  if(!b){showSetup();return}
+  data.active=b.id;
+  $('setup').hidden=true;$('viewer').hidden=false;
+  const sel=$('sel');sel.textContent='';
+  data.boards.forEach(x=>{const o=document.createElement('option');o.value=x.id;o.textContent=x.name;sel.appendChild(o)});
+  sel.value=b.id;
+  $('open').href=b.url;
+  $('frame').src=b.embed;
+  net();
+}
+function net(){$('offline').hidden=navigator.onLine}
+$('save').onclick=()=>{
+  const embed=toEmbed($('url').value);
+  if(!embed){$('err').textContent='El enlace debe ser de una hoja de Google Sheets (docs.google.com/spreadsheets/…).';return}
+  const b={id:String(Date.now()),name:$('name').value.trim()||'Tablero '+(data.boards.length+1),url:$('url').value.trim(),embed};
+  data.boards.push(b);data.active=b.id;write(data);render();
+};
+$('cancel').onclick=render;
+$('add').onclick=showSetup;
+$('sel').onchange=e=>{data.active=e.target.value;write(data);render()};
+$('del').onclick=()=>{
+  if(!confirm('¿Quitar este tablero de la app? La hoja de Google no se borra.'))return;
+  data.boards=data.boards.filter(x=>x.id!==data.active);data.active=null;write(data);render();
+};
+$('reload').onclick=()=>{const f=$('frame');f.src=f.src};
+addEventListener('online',()=>{net();const f=$('frame');if(f.src)f.src=f.src});
+addEventListener('offline',net);
+render();
+if('serviceWorker' in navigator)addEventListener('load',()=>navigator.serviceWorker.register('sw.js').catch(()=>{}));
+</script>
+</body>
+</html>
